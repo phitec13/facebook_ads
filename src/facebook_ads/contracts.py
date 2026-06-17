@@ -12,6 +12,8 @@ class CreativeAsset:
     asset_type: str
     url: str
     name: str | None = None
+    client_approved: bool = False
+    rights_note: str | None = None
 
 
 @dataclass(slots=True)
@@ -60,4 +62,9 @@ class TemplateContent:
     headlines: tuple[str, ...]
     descriptions: tuple[str, ...]
     cta: str
-
+    audience_mode: str = "b2b_operator"
+    required_compliance_fields: tuple[str, ...] = ()
+    visual_direction: dict[str, object] | None = None
+    creative_specs: tuple[dict[str, str], ...] = ()
+    asset_rules: tuple[str, ...] = ()
+    regulated: bool = True

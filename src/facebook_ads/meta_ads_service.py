@@ -181,7 +181,7 @@ class MetaAdsService:
         ads = []
         for ad in plan.get("ads", []):
             call_to_action = {"type": ad["cta"], "value": {"link": ad["utm_url"]}}
-            if ad["cta"] == "MESSAGE_PAGE":
+            if ad["cta"] in {"MESSAGE_PAGE", "SEND_MESSAGE"}:
                 call_to_action = {"type": "MESSAGE_PAGE", "value": {"app_destination": "MESSENGER"}}
             creatives.append(
                 {
@@ -430,4 +430,3 @@ class MetaAdsService:
         if isinstance(value, str) and SECRET_LIKE_VALUE_PATTERN.fullmatch(value):
             return "<redacted>"
         return value
-

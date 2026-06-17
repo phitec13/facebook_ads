@@ -7,14 +7,23 @@ from dataclasses import dataclass, field
 
 
 BANNED_OR_HIGH_RISK_PHRASES = (
+    "win big",
     "guaranteed winnings",
+    "guaranteed payout",
+    "guaranteed payouts",
+    "cash out",
     "easy money",
+    "fast cash",
     "get rich",
+    "real money",
+    "winning money",
+    "financial outcome",
     "beat the casino",
     "minors",
     "under 18",
     "under 21",
     "jackpot guaranteed",
+    "risk-free",
     "risk-free gambling",
 )
 
@@ -38,6 +47,7 @@ class ComplianceReviewService:
         "offer_reviewed",
         "gambling_gaming_authorization_reviewed_if_applicable",
         "responsible_gaming_legal_disclosure_reviewed_if_applicable",
+        "client_asset_logo_rights_confirmed",
     )
 
     def scan_text(self, values: list[str]) -> list[str]:
@@ -64,6 +74,12 @@ class ComplianceReviewService:
         if banned:
             blockers.append("Copy contains blocked or high-risk phrase(s).")
 
+        unapproved_assets = self._unapproved_third_party_assets(plan)
+        if unapproved_assets:
+            blockers.append(
+                "Third-party game/logo assets require client approval: " + ", ".join(unapproved_assets) + "."
+            )
+
         targeting = plan.get("targeting") or {}
         if not targeting.get("geo_locations"):
             blockers.append("Location targeting is required.")
@@ -86,7 +102,8 @@ class ComplianceReviewService:
             blockers.append("Daily budget exceeds the account-level daily spend guardrail.")
 
         clean_checklist = checklist or plan.get("compliance_checklist") or {}
-        missing = [field for field in self.checklist_fields if not clean_checklist.get(field)]
+        required_fields = tuple(plan.get("required_compliance_fields") or self.checklist_fields)
+        missing = [field for field in required_fields if not clean_checklist.get(field)]
         checklist_complete = not missing
         if missing:
             blockers.append(f"Compliance checklist incomplete: {', '.join(missing)}.")
@@ -105,3 +122,18 @@ class ComplianceReviewService:
             raise ValueError("; ".join(result.blockers))
         return result
 
+    @staticmethod
+    def _unapproved_third_party_assets(plan: dict) -> list[str]:
+        assets = plan.get("creative_assets") or []
+        unapproved = []
+        for asset in assets:
+            name = str(asset.get("name") or asset.get("asset_id") or "unnamed asset")
+            asset_type = str(asset.get("asset_type") or "").lower()
+            haystack = f"{name} {asset_type}".lower()
+            requires_approval = any(
+                token in haystack
+                for token in ("third_party", "third-party", "game_logo", "game logo", "logo", "licensed_game")
+            )
+            if requires_approval and not asset.get("client_approved"):
+                unapproved.append(name)
+        return unapproved

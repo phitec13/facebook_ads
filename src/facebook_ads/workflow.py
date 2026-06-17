@@ -192,7 +192,7 @@ class DraftPublisher:
         draft = self.require_draft(draft_id)
         if draft.status not in {MetaAdsDraftStatus.DRAFT, MetaAdsDraftStatus.COMPLIANCE_REVIEW}:
             raise ValueError(f"Draft cannot be edited from status {draft.status}.")
-        draft.compliance_checklist = self._clean_compliance_checklist(values)
+        draft.compliance_checklist = self._clean_compliance_checklist(values, draft.plan)
         draft.plan = {**draft.plan, "compliance_checklist": draft.compliance_checklist}
         draft.compliance_result = self._compliance_dict(
             self.compliance_service.review_plan(draft.plan, draft.compliance_checklist)
@@ -216,7 +216,7 @@ class DraftPublisher:
         if draft.status != MetaAdsDraftStatus.COMPLIANCE_REVIEW:
             raise ValueError(f"Draft cannot be approved from status {draft.status}.")
         if compliance_checklist is not None:
-            draft.compliance_checklist = self._clean_compliance_checklist(compliance_checklist)
+            draft.compliance_checklist = self._clean_compliance_checklist(compliance_checklist, draft.plan)
             draft.plan = {**draft.plan, "compliance_checklist": draft.compliance_checklist}
         result = self.compliance_service.assert_publishable(draft.plan, draft.compliance_checklist)
         draft.compliance_result = self._compliance_dict(result)
@@ -339,8 +339,10 @@ class DraftPublisher:
         )
 
     @staticmethod
-    def _clean_compliance_checklist(values: dict[str, Any]) -> dict[str, bool]:
-        return {field: bool(values.get(field)) for field in ComplianceReviewService.checklist_fields}
+    def _clean_compliance_checklist(values: dict[str, Any], plan: dict[str, Any] | None = None) -> dict[str, bool]:
+        plan_fields = tuple((plan or {}).get("required_compliance_fields") or ())
+        fields = tuple(dict.fromkeys((*ComplianceReviewService.checklist_fields, *plan_fields)))
+        return {field: bool(values.get(field)) for field in fields}
 
     @staticmethod
     def _compliance_dict(result: Any) -> dict[str, Any]:
@@ -386,4 +388,3 @@ class DraftPublisher:
         if not re.fullmatch(r"v\d{1,2}\.\d{1,2}", raw):
             raise ValueError("Meta API version must look like v25.0.")
         return raw
-

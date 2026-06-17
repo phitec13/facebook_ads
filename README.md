@@ -73,7 +73,7 @@ META_SMOKE_LANDING_URL=<public landing page URL for smoke tests>
 ## Workflow
 
 1. Create a Meta client connection with ad account/Page/API version details.
-2. Generate a PitBoss draft from the B2B casino operator lead-gen template.
+2. Generate a PitBoss draft from one of the approved template modes.
 3. Complete the compliance checklist.
 4. Submit the draft for review.
 5. Approve the draft.
@@ -83,6 +83,39 @@ META_SMOKE_LANDING_URL=<public landing page URL for smoke tests>
 
 The package blocks `push_to_meta_paused` while `META_DRY_RUN=true`; use dry-run
 to inspect payloads without write calls.
+
+## Template Modes
+
+### B2B casino operator lead-gen
+
+The B2B template is for Thread Labs/ThreadPilot operator-facing marketing. It
+uses software/operator positioning and is appropriate for internal smoke tests
+or casino operator lead generation.
+
+### Player-facing gameroom promo
+
+The player-facing template is separate and compliance-gated. It is designed for
+a cleaner, premium local gameroom promo style:
+
+- neon purple/blue/green palette
+- one client-approved mascot or branded hero graphic
+- large `OPEN 24/7` overlay
+- `Game Room Updates` secondary text
+- `Message Us` CTA-style overlay
+- 4:5, 1:1, and 9:16 creative specs
+
+Safe copy:
+
+```text
+Primary text: Game room updates, events, and VIP-style promos. Message us to stay in the loop.
+Headline: Open 24/7
+Description: Local game room updates and events.
+```
+
+The template blocks high-risk payout/minor/real-money claims, requires age and
+location/legal review, and requires client asset/logo rights confirmation before
+approval. Do not use third-party game logos unless the client has approved the
+asset rights.
 
 ## Meta Setup Checklist
 
@@ -101,4 +134,3 @@ git diff --check
 python -m compileall .
 pytest -q
 ```
-

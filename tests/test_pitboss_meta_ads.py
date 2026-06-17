@@ -8,7 +8,7 @@ from cryptography.fernet import Fernet
 
 from facebook_ads.compliance import ComplianceReviewService
 from facebook_ads.config import Settings
-from facebook_ads.contracts import CampaignPlanInput, MetaClientConnectionInput
+from facebook_ads.contracts import CampaignPlanInput, CreativeAsset, MetaClientConnectionInput
 from facebook_ads.meta_ads_service import MetaAdsApiError, MetaAdsConfig, MetaAdsConfigError, MetaAdsService
 from facebook_ads.states import MetaAdsDraftStatus, MetaClientConnectionStatus
 from facebook_ads.template_service import CampaignTemplateService
@@ -75,6 +75,19 @@ def _plan_input(**overrides) -> CampaignPlanInput:
     return CampaignPlanInput(**data)
 
 
+def _player_plan_input(**overrides) -> CampaignPlanInput:
+    data = {
+        "offer_type": "gameroom_updates",
+        "campaign_objective": "OUTCOME_TRAFFIC",
+        "template_key": "player_facing_gameroom_promo",
+        "landing_page_url": "https://example.com/gameroom",
+        "messenger_page_destination": "thread-labs-page",
+        "compliance_category": "casino_gaming",
+    }
+    data.update(overrides)
+    return _plan_input(**data)
+
+
 def _connection_input(**overrides) -> MetaClientConnectionInput:
     data = {
         "client_name": "Thread Labs LLC Meta Smoke Test",
@@ -123,6 +136,55 @@ def test_payload_generation_forces_paused_statuses():
     assert {payload["status"] for payload in payloads["ads"]} == {"PAUSED"}
 
 
+def test_template_catalog_contains_b2b_and_player_facing_modes():
+    service = CampaignTemplateService()
+
+    options = {option["key"]: option["name"] for option in service.template_options()}
+
+    assert options["b2b_operator_lead_gen"] == "PitBoss B2B casino operator lead generation"
+    assert options["player_facing_gameroom_promo"] == "PitBoss Player-Facing Gameroom Promo"
+    assert service.get_template("b2b_operator_lead_gen").audience_mode == "b2b_operator"
+    assert service.get_template("player_facing_gameroom_promo").audience_mode == "player_facing_gameroom"
+
+
+def test_player_facing_gameroom_template_preview_copy_and_specs():
+    plan = CampaignTemplateService().generate_plan(_player_plan_input())
+
+    assert plan["template"]["name"] == "PitBoss Player-Facing Gameroom Promo"
+    assert plan["audience_mode"] == "player_facing_gameroom"
+    assert plan["copy"] == ["Game room updates, events, and VIP-style promos. Message us to stay in the loop."]
+    assert plan["headlines"] == ["Open 24/7"]
+    assert plan["descriptions"] == ["Local game room updates and events."]
+    assert plan["cta"] == "LEARN_MORE"
+    assert plan["visual_direction"]["palette"] == (
+        "Neon purple, electric blue, vivid green, and high-contrast white accents."
+    )
+    assert plan["visual_direction"]["primary_overlay_text"] == "OPEN 24/7"
+    assert plan["visual_direction"]["secondary_overlay_text"] == "Game Room Updates"
+    assert plan["visual_direction"]["cta_overlay_text"] == "Message Us"
+    assert {spec["aspect_ratio"] for spec in plan["creative_specs"]} == {"4:5", "1:1", "9:16"}
+    assert any("third-party game logos" in rule for rule in plan["asset_rules"])
+    assert "client_asset_logo_rights_confirmed" in plan["required_compliance_fields"]
+
+
+def test_player_facing_messenger_objective_uses_send_message_cta():
+    plan = CampaignTemplateService().generate_plan(_player_plan_input(campaign_objective="OUTCOME_ENGAGEMENT"))
+
+    assert plan["cta"] == "SEND_MESSAGE"
+    assert {ad["cta"] for ad in plan["ads"]} == {"SEND_MESSAGE"}
+
+
+def test_player_facing_payloads_remain_paused_by_default():
+    plan = CampaignTemplateService().generate_plan(_player_plan_input())
+    payloads = MetaAdsService(config=_config()).build_payloads(plan)
+
+    assert payloads["campaign"]["status"] == "PAUSED"
+    assert payloads["campaign"]["special_ad_categories"] == []
+    assert payloads["adset"]["status"] == "PAUSED"
+    assert {payload["status"] for payload in payloads["creatives"]} == {"PAUSED"}
+    assert {payload["status"] for payload in payloads["ads"]} == {"PAUSED"}
+
+
 def test_live_adcreative_payload_omits_unsupported_status():
     plan = CampaignTemplateService().generate_plan(_plan_input())
     creative_payload = MetaAdsService(config=_config()).build_payloads(plan)["creatives"][0]
@@ -132,6 +194,15 @@ def test_live_adcreative_payload_omits_unsupported_status():
     assert creative_payload["status"] == "PAUSED"
     assert "status" not in live_payload
     assert live_payload["object_story_spec"]["page_id"] == "223456789012345"
+
+
+def test_send_message_cta_uses_messenger_creative_shape():
+    plan = CampaignTemplateService().generate_plan(_player_plan_input(campaign_objective="OUTCOME_ENGAGEMENT"))
+    creative_payload = MetaAdsService(config=_config()).build_payloads(plan)["creatives"][0]
+
+    cta = creative_payload["object_story_spec"]["link_data"]["call_to_action"]
+
+    assert cta == {"type": "MESSAGE_PAGE", "value": {"app_destination": "MESSENGER"}}
 
 
 @pytest.mark.asyncio
@@ -158,6 +229,44 @@ async def test_push_is_blocked_when_meta_dry_run_true():
     assert draft.status == MetaAdsDraftStatus.APPROVED
     assert draft.meta_campaign_id is None
     assert not any(log.action == "pushed_to_meta_paused" for log in draft.audit_logs)
+
+
+def test_player_facing_template_requires_regulated_checklist_before_approval():
+    publisher = DraftPublisher(settings=_settings())
+    connection = publisher.create_connection(_connection_input(), actor="tester")
+    connection.connection_status = MetaClientConnectionStatus.READY
+    publisher.save_partner_access_checklist(connection.id, _complete_partner_checklist(), actor="tester")
+    draft = publisher.generate_draft(_player_plan_input(), actor="tester", client_connection_id=connection.id)
+    incomplete = {
+        field: True
+        for field in draft.plan["required_compliance_fields"]
+        if field != "client_asset_logo_rights_confirmed"
+    }
+    publisher.save_draft_checklist(draft.id, incomplete, actor="tester")
+    publisher.submit_for_compliance_review(draft.id, actor="tester")
+
+    with pytest.raises(ValueError, match="client_asset_logo_rights_confirmed"):
+        publisher.approve(draft.id, actor="tester")
+
+    completed = {field: True for field in draft.plan["required_compliance_fields"]}
+    publisher.approve(draft.id, actor="tester", compliance_checklist=completed)
+
+    assert draft.status == MetaAdsDraftStatus.APPROVED
+
+
+@pytest.mark.asyncio
+async def test_player_facing_push_requires_regulated_partner_access_checklist():
+    publisher = DraftPublisher(settings=_settings(meta_dry_run=False))
+    connection = publisher.create_connection(_connection_input(), actor="tester")
+    connection.connection_status = MetaClientConnectionStatus.READY
+    draft = publisher.generate_draft(_player_plan_input(), actor="tester", client_connection_id=connection.id)
+    completed = {field: True for field in draft.plan["required_compliance_fields"]}
+    publisher.save_draft_checklist(draft.id, completed, actor="tester")
+    publisher.submit_for_compliance_review(draft.id, actor="tester")
+    publisher.approve(draft.id, actor="tester")
+
+    with pytest.raises(ValueError, match="Client Meta access checklist incomplete"):
+        await publisher.push_to_meta_paused(draft.id, actor="tester")
 
 
 @pytest.mark.asyncio
@@ -227,6 +336,55 @@ def test_tokens_and_secret_like_values_are_redacted():
     assert details["error_data"]["nested_value"] == "<redacted>"
     assert details["error_data"]["proof_value"] == "<redacted>"
     assert details["error_data"]["field"] == "campaign"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "win big",
+        "guaranteed winnings",
+        "cash out",
+        "jackpot guaranteed",
+        "easy money",
+        "fast cash",
+        "real money",
+        "beat the casino",
+        "risk-free",
+        "under 18",
+        "under 21",
+    ],
+)
+def test_player_facing_banned_phrases_are_blocked(phrase):
+    plan = CampaignTemplateService().generate_plan(_player_plan_input())
+    plan["copy"] = [f"Come play and {phrase} tonight."]
+    plan["compliance_checklist"] = {field: True for field in plan["required_compliance_fields"]}
+
+    result = ComplianceReviewService().review_plan(plan, plan["compliance_checklist"])
+
+    assert not result.allowed
+    assert phrase in result.banned_phrase_matches
+
+
+def test_unapproved_third_party_game_logo_assets_are_blocked():
+    plan = CampaignTemplateService().generate_plan(
+        _player_plan_input(
+            creative_assets=[
+                CreativeAsset(
+                    asset_id="asset-1",
+                    asset_type="third_party_game_logo",
+                    url="https://example.com/logo.png",
+                    name="Unapproved Game Logo",
+                    client_approved=False,
+                )
+            ]
+        )
+    )
+    plan["compliance_checklist"] = {field: True for field in plan["required_compliance_fields"]}
+
+    result = ComplianceReviewService().review_plan(plan, plan["compliance_checklist"])
+
+    assert not result.allowed
+    assert any("Third-party game/logo assets require client approval" in blocker for blocker in result.blockers)
 
 
 def test_env_is_ignored():
